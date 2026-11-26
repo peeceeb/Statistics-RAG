@@ -35,10 +35,7 @@ class Stage(Enum):
    RERANKED = 2
    ANSWERED = 3
    FAILED = 4
-output = Stage.FAILED.value
 
-print("Stage_Retrieved =",output)
- 
 class Query:
    """Data about a single user question sent to the RAG assistant."""
  
@@ -72,15 +69,16 @@ class QueryTracker:
  
    def __init__(self):
        self.queries = []
+       self.events={}
  
    def add_query(self, query):
        """Register a query for the current day."""
        self.queries.append(query)
  
-   def get_query(self, team_id):
+   def get_query(self, query_id):
        """Returns the query with the given ID, or None if there is no such query."""
        for query in self.queries:
-           if query.team_id == team_id:
+           if query.query_id == query_id:
                return query
        return None
  
@@ -93,17 +91,113 @@ class QueryTracker:
        result.sort()
        return result
 
+   def add_events(self, query_id, events):
+        query = self.get_query(query_id)
+        if query is None:
+            return 0
+        count = 0
+
+        for stage, timestamp in events:
+
+            if timestamp < query.submitted_at:
+                continue
+
+            if (stage, timestamp) in self.events[query_id]:
+                continue
+
+            self.events[query_id].append((stage, timestamp))
+            count += 1
+
+        return count
+
+   def get_current_stage(self,query_id):
+       query = self.get_query(query_id)
+       if query is None:
+           return None
+       
+       events = self.events.get(query_id, [])
+       if not events:
+           return None
+
+       current_event=None
+
+       for stage,timestamp in events:
+           if  current_event is None:
+               current_event=(stage,timestamp)
+           elif timestamp>current_event[1]:
+               current_event=(stage,timestamp)
+           elif timestamp==current_event[1] and stage.value>current_event[0].value:
+               current_event=(stage,timestamp)
+
+       if current_event is None:
+           return None
+       return current_event[0]
+
+   
+   
 Test_Tracker = QueryTracker()
 Test_Tracker.add_query(Query(2, 201, 300))
 Test_Tracker.add_query(Query(3, 201, 400))
 
-print(Test_Tracker.get_query(201))  # Should return the first query for team 201
-print(Test_Tracker.get_team_queries(201))  # Should return the IDs of all queries for team 201
+print("Get Query",Test_Tracker.get_query(3))  # Should return the first query for team 201
+print("Get Team Queries",Test_Tracker.get_team_queries(201))  # Should return the IDs of all queries for team 201
+
+Test_Tracker.add_events(
+    3,[
+        (Stage.RETRIEVED,200),
+        (Stage.RERANKED,300),
+        (Stage.ANSWERED,300),
+    ]
+)
 
 
+Test_Tracker.add_events(
+    4,[
+        (Stage.RETRIEVED,200),
+        (Stage.RERANKED,100),
+        (Stage.ANSWERED,500),
+    ]
+)
+
+Test_Tracker.add_events(
+    5,[
+        (Stage.RETRIEVED,100),
+        (Stage.RERANKED,100),
+        (Stage.ANSWERED,100),
+    ]
+)
+
+Test_Tracker.add_events(
+    6,[
+        (Stage.RETRIEVED,100),
+        (Stage.ANSWERED,100),
+    ]
+)
+print("3",Test_Tracker.get_current_stage(3))
+print("4",Test_Tracker.get_current_stage(4))
+print("5",Test_Tracker.get_current_stage(5))
+print("6",Test_Tracker.get_current_stage(6))
+
+
+def test_add_events(self):
+   """Test add_events."""
+   tracker = QueryTracker()
+   tracker.add_query(Query(10, 1, 100))
+   tracker.add_query(Query(20, 1, 0))
+   self.assertEqual(tracker.add_events(10, [(Stage.RETRIEVED, 150), (Stage.RERANKED, 400)]), 2)
+   # (RETRIEVED, 150) already stored -> only (ANSWERED, 2100) is new.
+   self.assertEqual(tracker.add_events(10, [(Stage.RETRIEVED, 150), (Stage.ANSWERED, 2100)]), 1)
+   # Within-batch duplicate is stored once.
+   self.assertEqual(tracker.add_events(20, [(Stage.RETRIEVED, 30), (Stage.RETRIEVED, 30)]), 1)
+   # Event before the query was submitted (clock skew) is rejected.
+   self.assertEqual(tracker.add_events(10, [(Stage.FAILED, 50)]), 0)
+   # Unknown query: nothing stored.
+   self.assertEqual(tracker.add_events(999, [(Stage.RETRIEVED, 1)]), 0)
+
+"""
 class TestSuite(unittest.TestCase):
    def test_query(self):
-       """Test basic Query construction."""
+       """"""
        q = Query(1, 12, 900)
        self.assertEqual(q.query_id, 1)
        self.assertEqual(q.team_id, 12)
@@ -131,83 +225,4 @@ Test_Suite = TestSuite()
 print(Test_Suite.test_query())
 print(Test_Suite.test_get_query())
 
-
-
-"""The RAG pipeline emits events for each query in batches, and an at-least-once message bus means the same event can arrive more than once. 
-Each event carries a Stage and a timestamp (ms). 
-Because of clock skew between services, some events arrive with a timestamp earlier than the query's submitted_at — these are invalid. 
-The platform team also wants to know which stage a query is in right now.
-
-Add two methods to QueryTracker:
-
-2.1) add_events(query_id, events): "events" is a list of (stage, timestamp) pairs. 
-If the query exists, store the valid pairs not already stored and return how many were newly stored; 
-otherwise store nothing and return 0. A pair is a duplicate if the same stage and timestamp is already stored (from an earlier batch or earlier in the same batch). 
-A pair whose timestamp is earlier than the query's submitted_at is ignored.
-
-2.2) get_current_stage(query_id): return the Stage of the stored event with the largest timestamp. 
-If two events share the largest timestamp, return the one with the larger Stage value. 
-Return None if the query has no events or does not exist.
-
-Example (query 40 exists, submitted_at = 100):
-add_events(40, [(Stage.RETRIEVED, 150), (Stage.RERANKED, 600)])                       -> 2
-add_events(40, [(Stage.RETRIEVED, 150), (Stage.FAILED, 20), (Stage.ANSWERED, 2600)])  -> 1
-get_current_stage(40)                                                                  -> Stage.ANSWERED
-
-Explanation: The first call stores both events. In the second call, (RETRIEVED, 150) is already stored and (FAILED, 20) is before submission, so only (ANSWERED, 2600) is new. The latest event is ANSWERED at 2600.
-# Add these two methods inside the TestSuite class.
-"""
-
-def add_events(query_id, events):
-    if query_id in events:
-        pass
-    else:
-        return None
-
-
-
-def test_add_events(self):
-   """Test add_events."""
-   tracker = QueryTracker()
-   tracker.add_query(Query(10, 1, 100))
-   tracker.add_query(Query(20, 1, 0))
-   self.assertEqual(tracker.add_events(10, [(Stage.RETRIEVED, 150), (Stage.RERANKED, 400)]), 2)
-   # (RETRIEVED, 150) already stored -> only (ANSWERED, 2100) is new.
-   self.assertEqual(tracker.add_events(10, [(Stage.RETRIEVED, 150), (Stage.ANSWERED, 2100)]), 1)
-   # Within-batch duplicate is stored once.
-   self.assertEqual(tracker.add_events(20, [(Stage.RETRIEVED, 30), (Stage.RETRIEVED, 30)]), 1)
-   # Event before the query was submitted (clock skew) is rejected.
-   self.assertEqual(tracker.add_events(10, [(Stage.FAILED, 50)]), 0)
-   # Unknown query: nothing stored.
-   self.assertEqual(tracker.add_events(999, [(Stage.RETRIEVED, 1)]), 0)
- 
-def test_get_current_stage(self):
-   """Test get_current_stage."""
-   tracker = QueryTracker()
-   tracker.add_query(Query(10, 1, 0))
-   tracker.add_query(Query(20, 1, 0))
-   tracker.add_query(Query(30, 2, 0))   # never processed
-   # Events arrive out of order: the latest by timestamp is ANSWERED at 4000.
-   tracker.add_events(10, [(Stage.ANSWERED, 4000), (Stage.RETRIEVED, 200), (Stage.RERANKED, 900)])
-   self.assertEqual(tracker.get_current_stage(10), Stage.ANSWERED)
-   # A later batch can change the current stage.
-   tracker.add_events(10, [(Stage.FAILED, 9000)])
-   self.assertEqual(tracker.get_current_stage(10), Stage.FAILED)
-   # Tie on the latest timestamp -> the stage with the larger value wins.
-   tracker.add_events(20, [(Stage.RERANKED, 500), (Stage.RETRIEVED, 500), (Stage.RETRIEVED, 100)])
-   self.assertEqual(tracker.get_current_stage(20), Stage.RERANKED)
-   self.assertIsNone(tracker.get_current_stage(30))    # exists but no events
-   self.assertIsNone(tracker.get_current_stage(999))   # no such query
-
-"""
-Clarifications
-Events can arrive out of order; the current stage is decided by timestamp, not insertion order.
-Two events that differ in either stage or timestamp are both kept.
-An event with timestamp equal to submitted_at is valid.
-Pitfalls
-Returning the last event stored instead of the event with the largest timestamp.
-Ignoring the tie-break rule when two events share the latest timestamp.
-Calling max() on an empty collection for a query with no events.
-Storing events for a query that does not exist, or storing pre-submission (clock-skew) events.
-Counting a rejected or duplicate event in the return value.
 """

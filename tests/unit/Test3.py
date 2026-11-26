@@ -1,7 +1,8 @@
 """The RAG pipeline emits events for each query in batches, and an at-least-once message bus means the same event can arrive more than once. Each event carries a Stage and a timestamp (ms). Because of clock skew between services, some events arrive with a timestamp earlier than the query's submitted_at — these are invalid. The platform team also wants to know which stage a query is in right now.
 Add two methods to QueryTracker:
 2.1) add_events(query_id, events): "events" is a list of (stage, timestamp) pairs. If the query exists, store the valid pairs not already stored and return how many were newly stored; otherwise store nothing and return 0. A pair is a duplicate if the same stage and timestamp is already stored (from an earlier batch or earlier in the same batch). A pair whose timestamp is earlier than the query's submitted_at is ignored.
-2.2) get_current_stage(query_id): return the Stage of the stored event with the largest timestamp. If two events share the largest timestamp, return the one with the larger Stage value. Return None if the query has no events or does not exist.
+2.2) get_current_stage(query_id): return the Stage of the stored event with the largest timestamp. If two events share the largest timestamp, 
+return the one with the larger Stage value. Return None if the query has no events or does not exist.
 Example (query 40 exists, submitted_at = 100):
 add_events(40, [(Stage.RETRIEVED, 150), (Stage.RERANKED, 600)])                       -> 2
 add_events(40, [(Stage.RETRIEVED, 150), (Stage.FAILED, 20), (Stage.ANSWERED, 2600)])  -> 1
