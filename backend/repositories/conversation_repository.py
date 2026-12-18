@@ -67,7 +67,6 @@ def get_user_conversations(
 
     return conversations
 
-
 def get_user_conversation(
     db: Session,
     user_id: str,

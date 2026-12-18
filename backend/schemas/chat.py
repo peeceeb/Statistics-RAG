@@ -3,14 +3,12 @@ from typing import List
 
 
 class ChatRequest(BaseModel):
-
     conversation_id: str
     user_id: str
     query: str = Field(min_length=1, max_length=10000)
 
 
 class SourceReference(BaseModel):
-
     document_name: str
     page_number: int | None = None
     content: str | None = None
@@ -18,7 +16,6 @@ class SourceReference(BaseModel):
 
 
 class ChatResponse(BaseModel):
-
     conversation_id: str
     answer: str
     sources: List[SourceReference] = Field(default_factory=list)
